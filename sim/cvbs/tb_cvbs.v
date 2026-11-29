@@ -23,6 +23,10 @@ always @(posedge clk) if (dut.st_line == 9'd100) $fwrite(fdbg, "%0d %0d %0d %0d 
 `ifdef SE_DBG
 always @(posedge clk) if (dut.h == 12'd301) $fwrite(fdbg, "%0d %0d %0d %0d %0d\n", dut.se_k, dut.se_q, dut.se_e, dut.se_d, dut.se_found);
 `endif
+`ifdef KILL_DBG
+// per line: colour killer, burst level (as the status), burst valid
+always @(posedge clk) if (dut.hs0_prev & ~dut.hs0) $fwrite(fdbg, "%0d %0d %0d\n", dut.kill, dut.fmag[18:6], dut.vb);
+`endif
 reg [31:0] gv, bv, hv, vv;
 initial begin
     fin = $fopen("in.txt", "r");

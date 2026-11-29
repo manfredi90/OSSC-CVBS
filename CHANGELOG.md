@@ -1,6 +1,23 @@
 Changelog
 =========
 
+CVBS decoder 1.1.1 (test)
+-------------------------
+
+### Fixed
+- Colour dropping out with weak bursts (e.g. a launch Super Famicom over
+  S-Video, burst level ~30 in Decoder diag.; Saturn ~55): the burst of a line
+  counted as valid from |Zr| + |Zi|, which depends on the burst phase, and
+  the threshold was right at that level, so the colour came and went with
+  the lock phase and the noise. Now the burst magnitude (as the status burst
+  level, phase independent) with half the threshold, and a colour killer
+  with hysteresis (NTSC: off below burst level ~12, on again from ~16; PAL:
+  ~8 / ~11, the same burst amplitude; was on / off at ~23 for both).
+  Simulation: colour kept down to 30% of the nominal burst at any phase;
+  black and white sources still killed (burst level 0, heavy noise
+  included); nominal sources unchanged.
+- sim/cvbs: KILL_DBG (colour killer, burst level and burst valid per line).
+
 CVBS decoder 1.1
 ----------------
 

@@ -531,7 +531,7 @@ reg vb;                             // current burst valid
 reg signed [47:0] t1;
 reg [31:0] m;
 reg [41:0] rem;
-reg [19:0] rec;
+reg [21:0] rec;     // 2^40 / m, m >= KILL_OFF/2: < 2^22
 reg [5:0] div_i;
 reg signed [23:0] ar, ai;
 reg signed [17:0] w_re, w_im;
@@ -557,8 +557,19 @@ reg alt_ok;
 
 wire [17:0] absZr = Zr[17] ? -Zr : Zr;
 wire [17:0] absZi = Zi[17] ? -Zi : Zi;
-localparam [18:0] VB_THOLD = 19'd1000;
-localparam [31:0] KILL_THOLD = 32'd2097152;   // |r| < ~1448
+// burst of a line valid: |Z| (max + min/2, as the status burst level, within
+// 12% whatever the burst phase; was |Zr| + |Zi| >= 1000, which left weak
+// bursts valid or not depending on their phase) >= 450: NTSC status burst
+// level ~14, PAL ~10
+wire [18:0] zmag = (absZr > absZi) ? ({1'b0, absZr} + {2'b0, absZi[17:1]}) : ({1'b0, absZi} + {2'b0, absZr[17:1]});
+localparam [18:0] VB_THOLD = 19'd450;
+// colour killer with hysteresis on |r|^2, the same burst amplitude for NTSC
+// (r = 2Z) and PAL (r = sqrt(2)Z, half the |r|^2): NTSC off below |r| 768
+// (status burst level ~12), on again from |r| 1024 (~16); PAL ~8 / ~11. Was
+// on / off at |r| 1448 (~23) for both.
+localparam [31:0] KILL_OFF = 32'd589824;    // |r| < 768: colour off
+localparam [31:0] KILL_ON = 32'd1048576;    // |r| >= 1024: colour on
+wire [31:0] kill_th = (kill ? KILL_ON : KILL_OFF) >> pal;
 
 // saturate a 48-bit value to 24 bits
 function signed [23:0] sat24;
@@ -599,7 +610,7 @@ always @(posedge clk) begin
         st <= st + 1'b1;
         case (st)
             1: begin
-                vb <= ({1'b0, absZr} + {1'b0, absZi} >= VB_THOLD);
+                vb <= (zmag >= VB_THOLD);
                 ma <= Zi; mb <= Pr;
             end
             2: begin ma <= Zr; mb <= Pi; end
@@ -685,11 +696,11 @@ always @(posedge clk) begin
             12: begin
                 m <= (t1 + mres) > 48'sh7fffffff ? 32'h7fffffff : t1[31:0] + mres[31:0];
                 rem <= 42'h0;
-                rec <= 20'h0;
+                rec <= 22'h0;
                 div_i <= 6'd40;
             end
             13: begin
-                if (m < KILL_THOLD) begin
+                if (m < kill_th) begin
                     kill <= 1'b1;
                     w_re <= 18'h0;
                     w_im <= 18'h0;
@@ -703,10 +714,10 @@ always @(posedge clk) begin
                 // rec = 2^40 / m, restoring division (one bit per clock)
                 if ({rem[40:0], (div_i == 6'd40)} >= {10'h0, m}) begin
                     rem <= {rem[40:0], (div_i == 6'd40)} - {10'h0, m};
-                    rec <= {rec[18:0], 1'b1};
+                    rec <= {rec[20:0], 1'b1};
                 end else begin
                     rem <= {rem[40:0], (div_i == 6'd40)};
-                    rec <= {rec[18:0], 1'b0};
+                    rec <= {rec[20:0], 1'b0};
                 end
                 if (div_i != 0) begin
                     div_i <= div_i - 1'b1;
@@ -714,9 +725,9 @@ always @(posedge clk) begin
                 end
             end
             15: ;
-            16: begin ma <= Sr; mb <= {4'h0, rec}; end
+            16: begin ma <= Sr; mb <= {2'h0, rec}; end
             17: begin
-                ma <= Si; mb <= {4'h0, rec};
+                ma <= Si; mb <= {2'h0, rec};
             end
             18: begin
                 ar <= sat24(mres >>> 12);       // conj(r) * rec
