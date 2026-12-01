@@ -1,8 +1,8 @@
 Changelog
 =========
 
-CVBS decoder 1.1.1 (test)
--------------------------
+CVBS decoder 1.1.1
+------------------
 
 ### Fixed
 - Colour dropping out with weak bursts (e.g. a launch Super Famicom over
@@ -15,7 +15,8 @@ CVBS decoder 1.1.1 (test)
   ~8 / ~11, the same burst amplitude; was on / off at ~23 for both).
   Simulation: colour kept down to 30% of the nominal burst at any phase;
   black and white sources still killed (burst level 0, heavy noise
-  included); nominal sources unchanged.
+  included); nominal sources unchanged. Confirmed on the launch Super
+  Famicom (S-Video, also at ADC gain 1).
 - sim/cvbs: KILL_DBG (colour killer, burst level and burst valid per line).
 
 CVBS decoder 1.1
