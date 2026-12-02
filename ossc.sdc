@@ -23,12 +23,12 @@ create_clock -period 55MHz -name pclk_tvp_cap [get_ports TVP_PCLK_i] -add
 
 #derive_pll_clocks
 # Downscaler firmware: the FPGA PLL only produces the separate output clock of
-# the full resolution modes (<= 74MHz, enforced in software, see
+# the full resolution modes (<= 92MHz, enforced in software, see
 # DS_PLL_PCLK_MAX) or 27MHz for the test pattern; the stock 5x line
-# multiplier modes are never used. Constrain its output at 74MHz (CVBS 1.0.3:
-# Line4x 4:3 pillarbox at 72MHz, +1% of the output clock following the
-# source; 66MHz before).
-create_generated_clock -name pclk_5x -master_clock pclk_tvp_low -source {pll_pclk|altpll_component|auto_generated|pll1|inclk[1]} -multiply_by 2 -duty_cycle 50.00 {pll_pclk|altpll_component|auto_generated|pll1|clk[0]}
+# multiplier modes are never used. Constrain its output at 92.5MHz (CVBS
+# 1.1.2: Line4x 1280 wide at ~90.6MHz NTSC, +1% of the output clock
+# following the source; 1.0.3-1.1.1: 74MHz; 66MHz before).
+create_generated_clock -name pclk_5x -master_clock pclk_tvp_low -source {pll_pclk|altpll_component|auto_generated|pll1|inclk[1]} -multiply_by 5 -divide_by 2 -duty_cycle 50.00 {pll_pclk|altpll_component|auto_generated|pll1|clk[0]}
 create_generated_clock -name pclk_27mhz -master_clock clk27 -source {pll_pclk|altpll_component|auto_generated|pll1|inclk[0]} -multiply_by 1 -duty_cycle 50.00 {pll_pclk|altpll_component|auto_generated|pll1|clk[0]} -add
 
 # retrieve post-mapping clkmux output pin

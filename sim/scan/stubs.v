@@ -17,7 +17,7 @@ integer wt [0:4095];
 reg [23:0] q;
 reg [10:0] yprev = 0;
 reg [1:0] slot = 0;
-wire lb4 = (h_in_active <= 12'd1024);
+wire lb4 = 1'b0;     // 1.1.x: layout 0, 2 x 2048 for every output (the 4-line buffer of 0.45 was reverted)
 integer tcap = 0;
 reg [23:0] d_tag [0:WDLY]; reg [11:0] d_adr [0:WDLY]; reg d_we [0:WDLY];
 integer i;

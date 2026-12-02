@@ -252,7 +252,7 @@ inline void TX_enable(tx_mode_t mode)
 // [bypass][high count 8][odd][low count 8]. The chain is stored so that the
 // last bit (C4 lsb) is shifted first (see pll_reconfig_top).
 #define DS_PLL_CUSTOM_ID 15
-#define DS_PLL_PCLK_MAX  74000000UL    // see pclk_5x in ossc.sdc (1.0.3: Line4x pillarbox at 72MHz +1%; was 66MHz)
+#define DS_PLL_PCLK_MAX  92000000UL    // see pclk_5x in ossc.sdc (1.1.2: Line4x 1280 wide at ~90.6MHz +1%; 1.0.3-1.1.1: 74MHz, Line4x pillarbox at 72MHz; was 66MHz)
 static pll_config_t ds_pll_cfg;
 static uint8_t ds_pll_active;
 static uint8_t ds_pll_tp;               // custom configuration for the safe screen (CVBS Line3x)
@@ -668,6 +668,10 @@ void update_sc_config()
     hv_out_config3.v_backporch = vm_out->timings.v_backporch;
     hv_out_config2.interlaced = vm_out->timings.interlaced;
     hv_out_config3.v_startline = vm_conf.framesync_line;
+    // output: the h_skip / h_sample_sel bits hold the FPGA line buffer read
+    // step (x_step, see scanconverter.v X_STEP_FRAC)
+    hv_out_config3.h_skip = vm_conf.x_step & 0xf;
+    hv_out_config3.h_sample_sel = vm_conf.x_step >> 4;
 
     xy_out_config.x_size = vm_conf.x_size;
     xy_out_config.y_size = vm_conf.y_size;
@@ -824,8 +828,11 @@ void show_safe_screen(const char *reason)
         cm.pclk_o_hz = 40500000UL;
         pll_reconfigure(1, cm.pclk_o_hz, 0);
     } else if (cm.cc.cv_line2x == 3) {
-        cm.pclk_o_hz = 54000000UL;
-        pll_reconfigure(2, 27000000UL, 0);   // Line4x: PLL 2x from 27MHz
+        // Line4x (1.1.2): 90MHz = 27MHz x 100/(3 x 10), 1440 x 1048 lines
+        ds_pll_make(3, 100, 10, &ds_pll_cfg);
+        ds_pll_active = ds_pll_tp = 1;
+        cm.pclk_o_hz = 90000000UL;
+        pll_reconfigure(1, cm.pclk_o_hz, 0);
     } else {
         pll_reconfigure(1, cm.pclk_o_hz, 0);    // PLL 1x from 27MHz
     }
@@ -834,7 +841,7 @@ void show_safe_screen(const char *reason)
     update_osd_size(&vmode_out);
     update_sc_config();
     TX_SetPixelRepetition(0, 0);
-    cm.hdmitx_pclk_level = 0;
+    cm.hdmitx_pclk_level = (cm.pclk_o_hz > 85000000UL);     // as in program_mode()
     TX_enable(cm.cc.tx_mode);
 
     if (cm.avinput != AV_TESTPAT) {

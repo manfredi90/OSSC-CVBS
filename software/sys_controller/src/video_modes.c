@@ -1058,6 +1058,7 @@ int get_pure_lm_mode(avconfig_t *cc, mode_data_t *vm_in, mode_data_t *vm_out, vm
     mode_flags target_lm, mindiff_lm;
     uint8_t pt_only = 0;
     uint8_t upsample2x = cc->upsample2x;
+    uint8_t cv_l4 = 0;
 
     // one for each video_group
     // Downscaler firmware: no line multiplication. Sources that are not
@@ -1188,18 +1189,30 @@ int get_pure_lm_mode(avconfig_t *cc, mode_data_t *vm_in, mode_data_t *vm_out, vm
     // 54MHz (every sample, sent as 480p with pixel repetition): no visible
     // difference with composite / S-Video, a less standard signal.
 
-    // CVBS decoder, Line3x / Line4x: one sample out of 2 (858 / 864 per
-    // line, as Line2x 720), each line shown 3 / 4 times, output on the FPGA
-    // PLL at 3/2 / 2 of the 27MHz ADC clock: 40.5 / 54MHz, 858 clocks per
-    // output line (Line3x: 720 / 864 active of 786 / 936 lines, Line4x: 960 /
-    // 1152 of 1048 / 1248). Not CEA modes (like the stock Line3x / Line4x).
+    // CVBS decoder, Line3x: one sample out of 2 (858 / 864 per line, as
+    // Line2x 720), each line shown 3 times, output on the FPGA PLL at 3/2 of
+    // the 27MHz ADC clock: 40.5MHz, 858 clocks per output line (720 / 864
+    // active of 786 / 936 lines). Not a CEA mode (like the stock Line3x).
+    // Line4x (1.1.2): every sample (1716 / 1728 per line, as the
+    // passthrough), each line shown 4 times, read with a step of 9/8 sample
+    // per pixel: 1280 wide, as the stock Line4x (1280x960 / 1280x1152 of
+    // 1048 / 1248 lines), 1440 clocks per line, ~90MHz (see cv_l4 below);
+    // 0.x-1.1.1: one sample out of 2, 720 wide at 54MHz.
     if ((mindiff_lm != MODE_PT) && cvbs_line2x(cc, mode_preset->group) && (cc->cv_line2x >= 2)) {
         vm_conf->y_rpt = cc->cv_line2x;
-        vm_conf->h_skip = 1;
         vm_conf->si_pclk_mult = 1;
-        vm_conf->ds_pll_n = 3;      // PFD 9MHz, VCO 810MHz, out 40.5 / 54MHz
-        vm_conf->ds_pll_m = 90;
-        vm_conf->ds_pll_c = (cc->cv_line2x == 2) ? 20 : 15;
+        vm_conf->ds_pll_n = 3;      // PFD 9MHz
+        if (cc->cv_line2x == 3) {
+            cv_l4 = 1;
+            vm_conf->h_skip = 0;
+            vmode_hv_mult(vm_in, 2, 1);
+            vm_conf->ds_pll_m = 100;    // VCO 900MHz, out 90MHz
+            vm_conf->ds_pll_c = 10;
+        } else {
+            vm_conf->h_skip = 1;
+            vm_conf->ds_pll_m = 90;     // VCO 810MHz, out 40.5MHz
+            vm_conf->ds_pll_c = 20;
+        }
     } else if (mindiff_lm >= MODE_L6_GEN_4_3)
         vm_conf->y_rpt = 5;
     else if (mindiff_lm >= MODE_L5_GEN_4_3)
@@ -1413,7 +1426,8 @@ int get_pure_lm_mode(avconfig_t *cc, mode_data_t *vm_in, mode_data_t *vm_out, vm
     // display stretching the active line to 16:9 shows it 4:3 (like the
     // stock 1280x720 / 1920x1080 formats, wider active line, picture
     // centred). HDMI aspect flag 16:9 (avi_ar in av_controller.c).
-    if (cv_mode && cvbs_group_ok(mode_preset->group) && (cc->hdmi_ar == CV_AR_PILLARBOX)) {
+    // (Line4x: see cv_l4 below, the same output with a longer read step)
+    if (cv_mode && cvbs_group_ok(mode_preset->group) && (cc->hdmi_ar == CV_AR_PILLARBOX) && !cv_l4) {
         if (vm_conf->x_size == 0)
             vm_conf->x_size = (vm_in->timings.h_active-2*vm_in->mask.h)*(vm_conf->x_rpt+1);
         vm_out->timings.h_total = (vm_out->timings.h_total*4 + 1)/3;
@@ -1454,6 +1468,33 @@ int get_pure_lm_mode(avconfig_t *cc, mode_data_t *vm_in, mode_data_t *vm_out, vm
             vm_out->timings.v_active = 1080;
             vm_conf->y_size = vm_out->timings.v_active-2*vm_in->mask.v*(vm_conf->y_rpt+1);
         }
+    }
+
+    // CVBS decoder, Line4x (1.1.2): 1280 active pixels (as the stock Line4x;
+    // capture devices and monitors know 1280x960), 1440 clocks per line
+    // (CVT reduced blanking: front porch 48, sync 32, back porch 80), output
+    // clock 1440 x 4 x the source line rate: ~90.6MHz NTSC, 90MHz PAL (FPGA
+    // PLL, the exact clock and line length from cvx_solve). The line buffer
+    // holds every 27MHz sample (1440 active) and is read with a fractional
+    // step (FPGA x_step): 9/8 sample per pixel, 1440 -> 1280 (nearest
+    // sample, within 1/2 sample = 18ns). 4:3 pillarbox: 3/2 sample per
+    // pixel, the picture 960 wide in the middle, black on the sides, flag
+    // 16:9: the same output timing (the other outputs widen the line).
+    if (cv_l4) {
+        uint16_t act = vm_in->timings.h_active - 4*vm_in->mask.h;     // samples (mask in 13.5MHz units)
+        uint8_t pbox = (cc->hdmi_ar == CV_AR_PILLARBOX);
+        vm_out->timings.h_total = 1440;
+        vm_out->timings.h_total_adj = 0;
+        vm_out->timings.h_active = 1280;
+        vm_out->timings.h_synclen = 32;
+        vm_out->timings.h_backporch = 80;
+        vm_conf->x_rpt = 0;
+        vm_conf->x_step = pbox ? 128 : 32;
+        vm_conf->x_size = pbox ? (act*2)/3 : (act*8)/9;
+        if (vm_conf->x_size > 1280)
+            vm_conf->x_size = 1280;
+        vm_conf->x_offset = (1280 - vm_conf->x_size)/2;
+        vm_conf->x_start_lb = 2*vm_in->mask.h;
     }
 
     // Aspect
@@ -1513,8 +1554,10 @@ void get_testpattern_mode(avconfig_t *cc, mode_data_t *vm_in, mode_data_t *vm_ou
     }
     memcpy(vm_out, &video_modes_plm_default[i], sizeof(mode_data_t));
     // CVBS firmware: the test pattern / safe screens at the selected output
-    // (858 clocks per line, 525 / 786 / 1048 lines at 27 / 40.5 / 54MHz),
-    // so that an HDMI TV is not switched to 240p when the source is off
+    // (858 clocks per line, 525 / 786 lines at 27 / 40.5MHz; Line4x: 1280 of
+    // 1440 clocks per line, 1048 lines at 90MHz, as the Line4x output), so
+    // that an HDMI TV is not switched to another format when the source is
+    // off
     switch (cc->cv_line2x) {
     case 1:
         vmode_hv_mult(vm_out, 1, 2);
@@ -1522,8 +1565,16 @@ void get_testpattern_mode(avconfig_t *cc, mode_data_t *vm_in, mode_data_t *vm_ou
         vm_out->vic = HDMI_480p60;
         break;
     case 2:
+        vmode_hv_mult(vm_out, 1, 3);
+        vm_out->vic = HDMI_Unknown;
+        break;
     case 3:
-        vmode_hv_mult(vm_out, 1, cc->cv_line2x+1);
+        vmode_hv_mult(vm_out, 1, 4);
+        vm_out->timings.h_total = 1440;
+        vm_out->timings.h_total_adj = 0;
+        vm_out->timings.h_active = 1280;
+        vm_out->timings.h_synclen = 32;
+        vm_out->timings.h_backporch = 80;
         vm_out->vic = HDMI_Unknown;
         break;
     default:

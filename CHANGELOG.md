@@ -1,6 +1,21 @@
 Changelog
 =========
 
+CVBS decoder 1.1.2 (test)
+-------------------------
+
+### Changed
+- Line4x: 1280x960 (PAL 1280x1152), as the official firmware's Line4x,
+  instead of 720x960: capture devices and monitors know 1280x960. The line
+  buffer holds every 27MHz sample (1440 active) and the FPGA reads it with a
+  fractional step, 9/8 sample per pixel (nearest sample, within 18ns); 1440
+  clocks per line (reduced blanking), ~90.6MHz NTSC, 90MHz PAL (FPGA PLL,
+  output clock constraint 92.5MHz, was 74MHz). 4:3 pillarbox in Line4x: the
+  same output, read step 3/2, picture 960 wide in the middle (was 960x960 at
+  72MHz). The safe screen in Line4x is the same 1280x960 format.
+- sim/scan: line buffer simulation as the hardware (2 lines, framesync line
+  0, output clock chosen as cvx_solve does), Line4x 1280 cases.
+
 CVBS decoder 1.1.1
 ------------------
 

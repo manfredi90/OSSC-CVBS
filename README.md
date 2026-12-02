@@ -95,7 +95,7 @@ Supported inputs and outputs
 | 15kHz | as the source | ~27MHz | for CRTs and 15kHz monitors |
 | Line2x 31kHz | 525 / 625 (480p / 576p) | ~27MHz | 720x480p / 720x576p (HDMI VIC 2/3, 17/18) |
 | Line3x 47kHz | 786 / 936 | ~40.5MHz | not a CEA mode (as the official firmware's Line3x) |
-| Line4x 63kHz | 1048 / 1248 | ~54MHz | not a CEA mode; the sharpest in the tests on an HDMI TV |
+| Line4x 63kHz | 1048 / 1248 | ~90MHz | 1280x960 / 1280x1152, as the official firmware's Line4x (capture devices and monitors know 1280x960); not a CEA mode |
 
 With the 27MHz xtal sample clock (default) the output clock follows the
 source line rate (within 1% of the nominal one), so that the output frames
@@ -138,7 +138,7 @@ Menu
 | Item | Values | |
 |------|--------|---|
 | Output | 15kHz, Line2x 31kHz, Line3x 47kHz, Line4x 63kHz | see the outputs table and **Safety**. Saved with the settings |
-| Aspect | 4:3, 16:9 anamorphic, 4:3 pillarbox | **4:3** (default): HDMI aspect flag 4:3. **16:9 anamorphic**: flag 16:9, for sources in anamorphic widescreen (e.g. Wii, GameCube, PS2 set to 16:9). **4:3 pillarbox**: for 16:9 displays that always stretch the picture to the full width: the active line is 4/3 wider (960 / 1920 pixels, output clock x4/3: ~36MHz at 15kHz and Line2x, ~54MHz Line3x, ~72MHz Line4x), the picture keeps its pixels in the middle, black bars on the sides, flag 16:9. Not a CEA format: some displays may not accept it |
+| Aspect | 4:3, 16:9 anamorphic, 4:3 pillarbox | **4:3** (default): HDMI aspect flag 4:3. **16:9 anamorphic**: flag 16:9, for sources in anamorphic widescreen (e.g. Wii, GameCube, PS2 set to 16:9). **4:3 pillarbox**: for 16:9 displays that always stretch the picture to the full width: the active line is 4/3 wider (960 / 1920 pixels, output clock x4/3: ~36MHz at 15kHz and Line2x, ~54MHz Line3x), the picture keeps its pixels in the middle, black bars on the sides, flag 16:9. Line4x: the same 1280 wide output, the picture 960 wide in the middle. Not a CEA format at 15kHz, Line2x and Line3x: some displays may not accept it |
 | Color system | Auto, PAL, NTSC, PAL-60, NTSC 4.43, PAL-M, PAL-N | Auto (default) recognizes the system by itself; force it only for a source that is misdetected |
 | Saturation | 0–200% | |
 | Hue | ±30 deg | |

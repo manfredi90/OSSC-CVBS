@@ -194,6 +194,7 @@ typedef struct {
     uint8_t ds_vflt_a;      //   outer weight (1/16)
     uint8_t ds_w31;         // 480i from groups of 3, line blending: 3:1 / 1:3 weighted rows
     uint16_t ds_hofs;       // output H position at the input frame start (sub-line timing)
+    uint8_t x_step;         // line buffer read step 1 + x_step/256 samples per pixel (0 = off)
 } vm_proc_config_t;
 
 // Allowed output line rate range (Hz). Anything else is never output.

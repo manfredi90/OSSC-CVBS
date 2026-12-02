@@ -7,11 +7,14 @@
 `timescale 1ns/1ps
 module tb;
 integer OMX2;     // output clock x2 / input clock
+integer HOPS;     // or the output half period in ps (1.1.2 Line4x: ~3575)
 reg clki = 0, clko = 0;
-integer HI, HO;
+integer HI;
+real HO;
 initial begin
     if (!$value$plusargs("OMX2=%d", OMX2)) OMX2 = 2;
     HI = 12; HO = 24 / OMX2;
+    if ($value$plusargs("HOPS=%d", HOPS)) HO = HOPS / 1000.0;
 end
 always #(HI) clki = ~clki;
 always #(HO) clko = ~clko;
@@ -19,8 +22,8 @@ always #(HO) clko = ~clko;
 integer JIT, LP_X256, NFRAMES, HTOT, HACT, HSL, HBP, VTOT, VACT, VSL, VBP, ILACE, YRPT, IHSL, IHBP, IHACT, IHSKIP, IVSL, IVBP, IVACT, IPROG;
 wire [31:0] hv_out_config  = {HSL[7:0], HACT[11:0], HTOT[11:0]};
 wire [31:0] hv_out_config2 = {ILACE[0], VACT[10:0], VTOT[10:0], HBP[8:0]};
-integer VSTART;
-wire [31:0] hv_out_config3 = {8'h0, VSTART[10:0], VBP[8:0], VSL[3:0]};
+integer VSTART, XSTEP;
+wire [31:0] hv_out_config3 = {XSTEP[7:0], VSTART[10:0], VBP[8:0], VSL[3:0]};
 wire [31:0] hv_ext_config  = {26'h0, HBP[9], 2'b00, HSL[8], HACT[12], HTOT[12]};
 wire [31:0] xy_out_config  = {9'h0, VACT[10:0], HACT[11:0]};
 wire [31:0] xy_out_config2 = {YRPT[3:0], 4'h0, 24'h0};
@@ -47,6 +50,7 @@ scanconverter dut (
     .emif_rd_rdata(256'h0), .emif_rd_waitrequest(1'b0), .emif_rd_readdatavalid(1'b0), .emif_wr_waitrequest(1'b0)
 );
 
+integer xf;
 integer f, g, ti = 0, to = 0, frame = 0, fld = 0;
 reg [63:0] acc, lstart;      // x256: next frame start, current line start
 integer v, lines_a, lines_f, k;
@@ -54,6 +58,7 @@ initial begin
     if (!$value$plusargs("LP=%d", LP_X256)) LP_X256 = 1716*256;
     if (!$value$plusargs("NF=%d", NFRAMES)) NFRAMES = 12;
     if (!$value$plusargs("VSTART=%d", VSTART)) VSTART = 0;
+    if (!$value$plusargs("XSTEP=%d", XSTEP)) XSTEP = 0;
     if (!$value$plusargs("JIT=%d", JIT)) JIT = 0;
     if (!$value$plusargs("HTOT=%d", HTOT)) HTOT = 1716;
     if (!$value$plusargs("HACT=%d", HACT)) HACT = 1440;
@@ -75,9 +80,10 @@ initial begin
     if (!$value$plusargs("IPROG=%d", IPROG)) IPROG = 0;
     f = $fopen("lb_out.txt", "w");
     g = $fopen("sc_out.txt", "w");
-    dut.h_cnt = 0; dut.v_cnt = 0; dut.dst_fid = 0; dut.src_fid = 0; dut.fl_drop = 0; dut.fl_ins = 0;
+    xf = $fopen("x_out.txt", "w");
+    dut.h_cnt = 0; dut.v_cnt = 0; dut.dst_fid = 0; dut.src_fid = 0;
     dut.frame_change_sync1_reg = 0; dut.frame_change_sync2_reg = 0; dut.frame_change_prev = 0; dut.frame_change_resync = 0;
-    dut.in_field = 0; dut.ds_resync_cnt = 0; dut.fl_cap = 0; dut.resync_strobe = 0;
+    dut.in_field = 0; dut.ds_resync_cnt = 0; dut.resync_strobe = 0;
     lines_f = IPROG ? 262 : 525;
     if (!$value$plusargs("LINES=%d", lines_f)) ;
     lines_a = IPROG ? lines_f : (lines_f + 1) / 2;    // field A lines (frame change at its line 1)
@@ -116,14 +122,18 @@ reg HSp = 1, VSp = 1, DEp = 0;
 reg [7:0] rp = 0;
 always @(posedge clko) begin
     to <= to + 1;
-    HLB = HACT / 1;
+    // stored samples per line (with XSTEP the read skips some: last one read
+    // HLB-2 at 9/8)
+    HLB = IHACT;
     xp <= dut.xpos_lb;
-    if ((dut.xpos_lb != xp) && ((xp == 0) || (xp == HLB/2) || (xp == HLB-1)) && (dut.v_cnt >= VSL+VBP) && (dut.v_cnt < VSL+VBP+VACT)) begin
-        a = (IHACT <= 1024) ? {dut.ypos_lb[1:0], xp[9:0]} : {dut.ypos_lb[0], xp[10:0]};
+    if ((dut.xpos_lb != xp) && ((xp == 0) || (xp == HLB/2) || (xp == HLB-2)) && (dut.v_cnt >= VSL+VBP) && (dut.v_cnt < VSL+VBP+VACT)) begin
+        a = {dut.ypos_lb[0], xp[10:0]};
         $fwrite(f, "%0d %0d %0d %0d %0d %0d %0d\n", to, dut.dst_fid, dut.v_cnt, xp, dut.linebuf_top_inst.mem[a] >> 11, dut.linebuf_top_inst.mem[a] & 2047,
                 dut.linebuf_top_inst.tcap - dut.linebuf_top_inst.wt[a]);
     end
     HSp <= HS; VSp <= VS; DEp <= DE; rp <= rcnt;
+    // read position at every output picture pixel of one line (x_out.txt)
+    if (DE && (frame == 6) && (dut.v_cnt == VSL+VBP+100)) $fwrite(xf, "%0d\n", dut.xpos_lb);
     if (HSp & ~HS) $fwrite(g, "H %0d\n", to);
     if (VSp & ~VS) $fwrite(g, "V %0d\n", to);
     if (~DEp & DE) $fwrite(g, "D %0d\n", to);

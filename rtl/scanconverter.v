@@ -149,6 +149,11 @@ wire [3:0] V_SYNCLEN = hv_out_config3[3:0];
 wire [8:0] V_BACKPORCH = hv_out_config3[12:4];
 
 wire [10:0] V_STARTLINE = hv_out_config3[23:13];
+// 1.1.2: fractional line buffer read step (CVBS Line4x 1280 wide): every
+// output pixel (X_RPT 0) the read position moves by 1 + X_STEP_FRAC/256
+// samples (32: 1.125, 1440 samples -> 1280 pixels; 128: 1.5, pillarbox);
+// 0 = whole steps as before
+wire [7:0] X_STEP_FRAC = hv_out_config3[31:24];
 
 wire [10:0] V_STARTLINE_PREV = (V_STARTLINE == 0) ? (V_TOTAL-1) : (V_STARTLINE-1);
 // output field parity at V_STARTLINE and at the line before it
@@ -224,6 +229,8 @@ reg src_fid, dst_fid;
 wire [6:0] panasonic_adjust = (MISC_PANASONIC_HACK & (Y_RPT == 4'h1) & (v_cnt == V_SYNCLEN+V_BACKPORCH+V_ACTIVE-1)) ? 8'd128 : 7'd0;
 
 reg [10:0] xpos_lb;
+reg [7:0] x_frac_acc;
+wire [8:0] x_frac_sum = {1'b0, x_frac_acc} + {1'b0, X_STEP_FRAC};
 wire [10:0] xpos_lb_start = (X_OFFSET < 10'sd0) ? 11'd0 : {1'b0, X_OFFSET};
 reg [10:0] ypos_lb, ypos_lb_next;
 reg [4:0] x_ctr;
@@ -698,6 +705,7 @@ always @(posedge PCLK_OUT_i) begin
         end
         xpos_pp[1] <= 0;
         xpos_lb <= X_START_LB;
+        x_frac_acc <= 8'h0;
         x_ctr <= 0;
         x_ctr_sl_pp[1] <= 0;
         x_ctr_shmask <= 0;
@@ -708,7 +716,8 @@ always @(posedge PCLK_OUT_i) begin
 
         if (xpos_pp[1] >= xpos_lb_start) begin
             if (x_ctr == X_RPT) begin
-                xpos_lb <= xpos_lb + 1'b1;
+                xpos_lb <= xpos_lb + 1'b1 + x_frac_sum[8];
+                x_frac_acc <= x_frac_sum[7:0];
                 x_ctr <= 0;
             end else begin
                 x_ctr <= x_ctr + 1'b1;
