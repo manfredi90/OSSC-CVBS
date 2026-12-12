@@ -56,6 +56,10 @@ module cvbs_decoder #(
     // simple luma notch (no line comparison), [15] 3-line notch
     input [31:0] hc,
     input [31:0] inc,           // DDS increment (2^32 = sample rate)
+    // 1.1.3: luma anti-alias low-pass [1 2 1]/4 (the line buffer keeps one
+    // sample out of 2, Line2x / Line3x, or reads with a fractional step,
+    // Line4x; from the scan converter configuration in ossc.v)
+    input aa_i,
     output reg [7:0] R_o,
     output reg [7:0] G_o,
     output reg [7:0] B_o,
@@ -861,7 +865,23 @@ end
 // the Nyquist frequency (no noise boost), ~5 at 2.7MHz, ~9.5 at 5MHz
 // (k = 0-7, as in 0.6-0.11)
 // Two register stages (timing): luma delayed by 5 here, one less in stage E.
+// 1.1.3, anti-alias (aa_i): the centre sample low-passed, [-1 0 5 8 5 0
+// -1]/16 on the same taps (1.04 at 2.7MHz, 0.87 at 5MHz, -0.04 at 10.74MHz,
+// 0 at 13.3MHz and 13.5MHz; [1 2 1]/4 would keep only 0.70 at 5MHz and 0.10
+// at 10.74MHz; edges: 6% overshoot 3 samples away). The NES /
+// Famicom chroma is a square wave: its 3rd harmonic (3 x 3.58 = 10.74MHz,
+// 3 x 120 = 360 degrees per line: the same on every line) is not touched
+// by the notch, and the line buffer keeping one sample out of 2 (13.5MHz)
+// folded it to 13.5 - 10.74 = 2.76MHz: vertical bars every ~10 samples on
+// coloured areas (jailbars), measured on captures of a Famicom at 2.73MHz.
+// Off when every 27MHz sample is shown (15kHz, passthrough): no folding.
+reg aa;
+always @(posedge clk)
+    aa <= aa_i;
 reg signed [10:0] yAd [1:6];
+wire signed [11:0] s_l1 = yAd[2] + yAd[4];
+wire signed [11:0] s_l3 = yA + yAd[6];
+wire signed [15:0] s_lp = $signed({yAd[3], 3'b0}) + $signed({s_l1, 2'b0}) + s_l1 - s_l3 + 16'sd8;
 reg signed [10:0] yS, s_c;
 reg signed [13:0] s_hp_r;
 wire signed [13:0] s_hp = $signed({yAd[3], 2'b0}) + yAd[2] + yAd[4]
@@ -873,7 +893,7 @@ always @(posedge clk) begin
     for (i=2; i<=6; i=i+1)
         yAd[i] <= yAd[i-1];
     s_hp_r <= s_hp;
-    s_c <= yAd[3];
+    s_c <= aa ? s_lp[14:4] : yAd[3];
     yS <= sat11(s_sum);
 end
 

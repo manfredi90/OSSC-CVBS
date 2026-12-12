@@ -318,6 +318,9 @@ cvbs_decoder #(
     .cfg(sl_config2[31:8]),
     .hc(sl_config),
     .inc(sl_config3),
+    // luma anti-alias when the line buffer keeps one sample out of 2
+    // (H_SKIP) or reads with a fractional step (X_STEP_FRAC)
+    .aa_i((hv_in_config3[27:24] != 4'h0) | (hv_out_config3[31:24] != 8'h0)),
     .R_o(R_dec),
     .G_o(G_dec),
     .B_o(B_dec),

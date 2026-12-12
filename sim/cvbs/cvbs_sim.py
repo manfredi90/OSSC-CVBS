@@ -124,6 +124,12 @@ def gen(args):
         V = 0.877 * (rgb[:, 0] - Y)
         y[am] = 0.7 * (args.setup + (1 - args.setup) * Y)
         c[am] = (0 if args.bw else 0.7) * args.chroma_scale * (U * np.sin(ph[am]) + vsw * V * np.cos(ph[am]))
+        if args.square:
+            # NES / Famicom: the chroma is a square wave of the colour phase
+            # (same fundamental: amplitude x pi/4; 3rd harmonic at 3 fsc)
+            m_ = np.hypot(U, V)
+            th_ = np.arctan2(vsw * V, U)
+            c[am] = (0 if args.bw else 0.7) * args.chroma_scale * m_ * math.pi / 4 * np.sign(np.sin(ph[am] + th_))
         if args.svideo:
             cv = y
             cc = c
@@ -137,7 +143,7 @@ def gen(args):
     cc = np.concatenate(c_all)
     # analog bandwidth (~6MHz, gaussian) then sampling
     k = np.arange(-3 * os_, 3 * os_ + 1)
-    sig = fs * os_ / (2 * math.pi * 6e6)
+    sig = fs * os_ / (2 * math.pi * args.bw_mhz * 1e6)
     g = np.exp(-0.5 * (k / sig) ** 2)
     g /= g.sum()
     cv = np.convolve(cv, g, mode='same')[::os_]
@@ -232,6 +238,8 @@ def main():
     ap.add_argument('--stripes', action='store_true', help='black/white stripes (cross-colour test)')
     ap.add_argument('--fine', type=float, default=0.0, help='luma detail test: sine of FINE MHz on the left half, colour bars on the right')
     ap.add_argument('--simple', type=int, default=0, help='simple luma notch (hc[14])')
+    ap.add_argument('--square', action='store_true', help='square wave chroma (NES / Famicom)')
+    ap.add_argument('--bw-mhz', type=float, default=6.0, help='analog bandwidth (gaussian, MHz)')
     ap.add_argument('--show', type=int, default=4, help='lines to show (from the end)')
     args = ap.parse_args()
     R, G, B, starts, st, N, pal = run(args)

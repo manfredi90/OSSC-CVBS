@@ -97,6 +97,13 @@ Supported inputs and outputs
 | Line3x 47kHz | 786 / 936 | ~40.5MHz | not a CEA mode (as the official firmware's Line3x) |
 | Line4x 63kHz | 1048 / 1248 | ~90MHz | 1280x960 / 1280x1152, as the official firmware's Line4x (capture devices and monitors know 1280x960); not a CEA mode |
 
+Line2x / Line3x / Line4x keep fewer samples per line than the 27MHz ADC (720
+or 1280 instead of 1440), so the luma goes through an anti-alias low-pass
+(0.87 at 5MHz, nothing above 10MHz). Without it, the 3rd harmonic of the NES
+/ Famicom square wave chroma (10.74MHz, the same on every line) folded into
+vertical bars every ~10 samples on coloured areas. 15kHz shows every sample
+and is not filtered.
+
 With the 27MHz xtal sample clock (default) the output clock follows the
 source line rate (within 1% of the nominal one), so that the output frames
 keep pace with the source frames with no frame buffer.

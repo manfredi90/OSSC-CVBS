@@ -1,6 +1,25 @@
 Changelog
 =========
 
+CVBS decoder 1.1.3 (test)
+-------------------------
+
+### Fixed
+- Vertical bars on coloured areas with the NES / Famicom in Line2x / Line3x
+  (GitHub issue #2, "jailbars", the same with every luma notch setting): its
+  chroma is a square wave, whose 3rd harmonic (3 x 3.58 = 10.74MHz, 3 x 120
+  = 360 degrees per line: the same on every line) passes the luma notch; the
+  line buffer keeps one sample out of 2 (13.5MHz) without an anti-alias
+  filter and folded it to 13.5 - 10.74 = 2.76MHz: bars every ~10 samples
+  (measured on the captures of the issue: 2.73MHz). Now the luma goes
+  through an anti-alias low-pass, [-1 0 5 8 5 0 -1]/16 on the sharpness
+  taps (1.04 at 2.7MHz, 0.87 at 5MHz, 0 at 10.74MHz and above 13MHz),
+  whenever the line buffer keeps one sample out of 2 or reads with a
+  fractional step (Line2x / Line3x / Line4x, from the scan converter
+  configuration, no new setting); 15kHz shows every sample, unchanged.
+  Simulation with a square wave chroma (sim/cvbs --square): the 2.76MHz
+  alias from 12-18 to ~1 level (8-bit); colour bars unchanged.
+
 CVBS decoder 1.1.2 (test)
 -------------------------
 

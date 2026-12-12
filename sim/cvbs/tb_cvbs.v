@@ -12,6 +12,11 @@ wire [31:0] status;
 cvbs_decoder #(.SIDE_W(2)) dut (
     .clk(clk), .R_i(8'h80), .G_i(G), .B_i(B), .HS_i(HS), .VS_i(VS),
     .side_i({HS, VS}), .cfg(cfg), .hc(hc), .inc(inc),
+`ifdef AA
+    .aa_i(1'b1),
+`else
+    .aa_i(1'b0),
+`endif
     .R_o(Ro), .G_o(Go), .B_o(Bo), .side_o(side_o), .status(status));
 integer fin, fout, fdbg, r, n;
 `ifdef K_DBG
