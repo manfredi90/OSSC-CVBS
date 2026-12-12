@@ -2,7 +2,8 @@
 # 227.33 cycles per line, 3-line notch; luma of the decoder output decimated
 # 1:2 as the Line2x / Line3x line buffer; amplitude of the 13.5 - 3 fsc =
 # 2.76MHz alias on the colour bars, without / with the anti-alias low-pass
-sys.path.insert(0, '/home/claude/ossc-downscaler/sim/cvbs')
+import sys, os, numpy as np
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cvbs_sim as cs
 def measure(aa, extra=[]):
     os.environ['IVFLAGS'] = '-DAA' if aa else ''
