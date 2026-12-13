@@ -1471,10 +1471,13 @@ int get_pure_lm_mode(avconfig_t *cc, mode_data_t *vm_in, mode_data_t *vm_out, vm
     }
 
     // CVBS decoder, Line4x (1.1.2): 1280 active pixels (as the stock Line4x;
-    // capture devices and monitors know 1280x960), 1440 clocks per line
-    // (CVT reduced blanking: front porch 48, sync 32, back porch 80), output
-    // clock 1440 x 4 x the source line rate: ~90.6MHz NTSC, 90MHz PAL (FPGA
-    // PLL, the exact clock and line length from cvx_solve). The line buffer
+    // capture devices and monitors know 1280x960). Line length 1.1.4: the
+    // input samples per line x 10/3 (FPGA PLL 100/(3 x 10)) / 4 lines, 1430
+    // clocks NTSC (1716 samples), 1440 PAL (1728): exact with the line-locked
+    // sample clock (1.1.2-1.1.3: 1440 for both, the NTSC output frame ~10000
+    // clocks longer than the input one, resync at every frame: no signal),
+    // the starting point of cvx_solve with the 27MHz xtal (90MHz NTSC).
+    // Reduced blanking: front porch 38 / 48, sync 32, back porch 80. The line buffer
     // holds every 27MHz sample (1440 active) and is read with a fractional
     // step (FPGA x_step): 9/8 sample per pixel, 1440 -> 1280 (nearest
     // sample, within 1/2 sample = 18ns). 4:3 pillarbox: 3/2 sample per
@@ -1483,7 +1486,7 @@ int get_pure_lm_mode(avconfig_t *cc, mode_data_t *vm_in, mode_data_t *vm_out, vm
     if (cv_l4) {
         uint16_t act = vm_in->timings.h_active - 4*vm_in->mask.h;     // samples (mask in 13.5MHz units)
         uint8_t pbox = (cc->hdmi_ar == CV_AR_PILLARBOX);
-        vm_out->timings.h_total = 1440;
+        vm_out->timings.h_total = (vm_in->timings.h_total * 5) / 6;
         vm_out->timings.h_total_adj = 0;
         vm_out->timings.h_active = 1280;
         vm_out->timings.h_synclen = 32;

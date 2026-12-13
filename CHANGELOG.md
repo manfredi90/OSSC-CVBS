@@ -1,6 +1,20 @@
 Changelog
 =========
 
+CVBS decoder 1.1.4 (test)
+-------------------------
+
+### Fixed
+- Line4x with the line-locked sample clock, NTSC: no signal (GitHub issue
+  #2, TCL C8L). The 1.1.2 Line4x used 1440 clocks per output line for both
+  NTSC and PAL; with the line-locked clock (FPGA PLL x10/3) the exact length
+  is 1716 x 10/3 / 4 = 1430 for NTSC (1440 only for PAL), so the output frame
+  was ~10000 clocks longer than the input one and resynced at every frame,
+  cutting a line. Now the input samples per line x 5/6: 1430 NTSC, 1440 PAL
+  (line-locked: exact; 27MHz xtal: the starting point of cvx_solve, 90MHz
+  NTSC). Line buffer simulation: before, a resync and a cut line at every
+  frame; now one resync (the first lock), every line 1430 clocks.
+
 CVBS decoder 1.1.3 (test)
 -------------------------
 
