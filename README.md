@@ -186,7 +186,9 @@ Settings are saved with **Settings opt. → Save settings** (stored in this
 firmware's own sector, independent of the official profiles). The OSSC
 Downscaler and the OSSC Downscaler HD use the same sector with different
 formats: settings are not carried over when switching between them, each
-starts from its defaults.
+starts from its defaults. Flashing another firmware does not erase them, but
+saving in another firmware replaces them: the sector holds the settings of
+the firmware that saved last.
 
 
 Known issues and limitations

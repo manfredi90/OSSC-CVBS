@@ -1,6 +1,19 @@
 Changelog
 =========
 
+CVBS decoder 1.2
+----------------
+
+1.1.4 with the version number changed, no other change. Since 1.1.1:
+- Line4x: 1280x960 (PAL 1280x1152), as the official firmware's Line4x,
+  instead of 720x960 (capture devices and monitors know 1280x960); the 4:3
+  pillarbox in Line4x uses the same output timing (picture 960 wide in the
+  middle). The safe screen in Line4x has the same format.
+- Vertical bars (jailbars) on coloured areas with the NES / Famicom in the
+  line multiplied outputs: luma anti-alias low-pass in Line2x / 3x / 4x
+  (GitHub issue #2).
+- Line4x with the line-locked sample clock works on NTSC too.
+
 CVBS decoder 1.1.4 (test)
 -------------------------
 
