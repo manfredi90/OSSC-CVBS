@@ -12,7 +12,6 @@ CVBS decoder 1.2
 - Vertical bars (jailbars) on coloured areas with the NES / Famicom in the
   line multiplied outputs: luma anti-alias low-pass in Line2x / 3x / 4x
   (GitHub issue #2).
-- Line4x with the line-locked sample clock works on NTSC too.
 
 CVBS decoder 1.1.4 (test)
 -------------------------
