@@ -1,6 +1,35 @@
 Changelog
 =========
 
+CVBS decoder 1.2.1 (test)
+-------------------------
+
+### Changed
+- 27MHz crystal clock, all outputs: every output line has the same length and
+  the output clock itself follows the source, as with the line-locked clock
+  (some HDMI displays have no picture with the crystal clock and work with
+  the line-locked one: GitHub issue #2, TCL C8L). The FPGA PLL stays at the
+  nominal clock of the output and its output is moved by phase steps (1/8 of
+  a VCO period, 154-185ps), spread evenly: up to ~600ppm, computed by the CPU
+  from the measured frame period and corrected in the FPGA by the lag
+  measured at every input frame start (rtl/pll_trim.v, cvx_clock.c).
+  Until 1.2: some back porch lines shortened at every frame, and the clock
+  (up to 1%) and the line length (up to 2%) moved to find a PLL ratio near
+  the source, e.g. Wii in Line2x 853 clocks per line at 26.84MHz; now 858 at
+  27.00MHz. SNES Line2x 857 at 26.99MHz, Line4x 1429 (standard 1430) at
+  90.00MHz. Largest clock offset 0.06%, line length the nearest to the
+  source's (Mega Drive PAL: 868 instead of 864, 0.5%).
+- The FPGA PLL is no longer reconfigured when only the source changes (e.g.
+  Wii 240p -> 480i): no HDMI TX reset.
+- Xtal timing: source line period, output line length, clock trim in ppm
+  (e.g. `1714.7 857 -433`).
+
+### Simulated before the build
+- sim/pll: PLL reconfiguration and phase steps with Altera's model of the PLL
+  (direction, size, no lost step or clock at the highest rate).
+- sim/scan: closed loop with the firmware's own clock code, 15 sources
+  (240p / 288p / 480i / 576i) x 8 outputs: see its README.
+
 CVBS decoder 1.2
 ----------------
 

@@ -5,14 +5,29 @@
   half a line in alternate fields);
 - every output picture line shows one whole input line, in order;
 - the lag of the output at the input frame starts (after the lock).
-Extra tb plusargs: argv[2:]"""
+argv[2:]: extra tb plusargs, drift=<ppm>[,nofollow], jump=<clocks>, locked"""
 import sys, os, re, subprocess, bisect, tempfile, concurrent.futures as cf
 here = os.path.dirname(os.path.abspath(__file__))
 def run(line, extra, skip=4):
     name, args, rpt, htot = line.strip().split('|'); htot = int(htot)
     if not args: return name, False, 'NO CLOCK'
+    a = dict(x[1:].split('=') for x in args.split())
+    nres = 1
+    for x in extra:
+        if x.startswith('drift='):      # source period off by <ppm> from frame 30, the firmware follows 20 frames later
+            ppm = float(x[6:].split(',')[0]); fol = not x.endswith(',nofollow')
+            args += ' +EVF=30 +EVFP=%d' % round(int(a['FP'])*(1 + ppm*1e-6))
+            if fol: args += ' +EVFF=%d' % round(int(a['FF']) - ppm*1e-6*8*int(a['M'])/int(a['N'])*65536)
+        if x.startswith('jump='):       # the source frame moves by <n> clocks at frame 30
+            args += ' +EVF=30 +EVPH=' + x[5:]; nres = 2; skip = 100
+        if x == 'locked':               # line-locked sample clock: exact line length
+            h0 = int(a['HTOT']); lp = {0: 1716, 1: 1728}['+IHBP=138' in args or '+IHBP=69' in args]
+            r = int(a['YRPT'])+1; h = lp*int(a['M'])//(int(a['N'])*int(a['C'])*r)
+            args = args.replace('+HTOT=%d' % h0, '+HTOT=%d' % h).replace('+FP='+a['FP'], '+FP=%d' % (lp*64*int(a['LINES']))) + ' +RA=0'
+            htot = h
+    extra = [x for x in extra if x.startswith('+')]
     d = tempfile.mkdtemp()
-    subprocess.run([here+'/obj_dir/tblb'] + args.split() + extra, cwd=d, stdout=subprocess.DEVNULL, check=True)
+    subprocess.run([os.environ.get('TB', here+'/obj_dir/tblb')] + args.split() + extra, cwd=d, stdout=subprocess.DEVNULL, check=True)
     lb = subprocess.run(['python3', here+'/anlb.py', rpt, str(skip)], cwd=d, capture_output=True, text=True).stdout.strip().split('\n')[-1]
     H, V, R, E = [], [], [], []
     for l in open(d+'/sc_out.txt'):
@@ -27,7 +42,8 @@ def run(line, extra, skip=4):
     pok = all(a != b for a, b in zip(par, par[1:])) if il else not any(par)
     e = E[len(E)//2:]
     bad = int(re.search(r'bad lines (\d+)', lb).group(1)) if 'bad lines' in lb else -1
-    ok = len(R) <= 1 and ll == [htot] and len(fl) == 1 and pok and bad == 0
+    # (480i / 576i with an odd line length: half a line is not whole, +-1 clock)
+    ok = bool(fl) and len(R) <= nres and ll == [htot] and fl[-1] - fl[0] <= (il and htot % 2) and pok and bad == 0
     return name, ok, 'resyncs %d, lines %s, fields %s, vsync %s, lag max %d, settled %d..%d | %s' % (len(R), ll, fl, 'ok' if pok else 'WRONG', max(E, key=abs), min(e), max(e), lb)
 if __name__ == '__main__':
     pat = sys.argv[1] if len(sys.argv) > 1 else '.'

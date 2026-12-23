@@ -1,3 +1,7 @@
 lb_out.txt
 x_out.txt
 cases
+sc_out.txt
+sc_sim.v
+obj*/
+__pycache__/

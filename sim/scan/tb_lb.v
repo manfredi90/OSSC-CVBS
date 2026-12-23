@@ -9,7 +9,7 @@
 // error from the scan converter.
 `timescale 1ns/1fs
 module tb;
-integer PN, PM, PC, FF;
+integer PN, PM, PC, FF, RA;
 reg clki = 0, clko = 0;
 real HI, HO, STEP, adj, d;
 wire pstep, pud;
@@ -22,7 +22,8 @@ initial begin
     if (!$value$plusargs("C=%d", PC)) PC = 25;
     if (!$value$plusargs("FF=%d", FF)) FF = 0;
     HI = 1000.0 / 54.0; HO = HI * PN * PC / PM; STEP = HI * 2 * PN / (8.0 * PM); adj = 0;
-    ff = FF[14:0]; en = 1;
+    if (!$value$plusargs("RA=%d", RA)) RA = 1;     // 0: line-locked sample clock (exact PLL ratio, no trim)
+    ff = FF[14:0]; en = RA[0];
 end
 always #(HI) clki = ~clki;
 always begin d = adj; adj = 0; #(HO + d) clko = 1; #(HO) clko = 0; end
@@ -53,7 +54,7 @@ scanconverter dut (
     .sl_config(32'h0), .sl_config2(32'h0), .sl_config3(32'h0), .testpattern_enable(1'b0), .lb_enable(1'b1),
     .ds_vdec(3'h0), .lb_layout(2'h0), .ds_hfilt(2'h0), .ds_field_cfg(10'h0), .ds_ilace(1'b0), .ds_fswap(1'b0), .ds_i2p(1'b0),
     .ds_vflt(1'b0), .ds_vflt_bofs(2'h0), .ds_vflt_a(5'h0), .ds_w31(1'b0), .lb_stride(10'h0), .lb_slots(6'h0), .lb_rgb(1'b0),
-    .ds_hofs(13'h0), .resync_always(1'b1), .ext_sync_mode(1'b0), .ext_frame_change_i(1'b0),
+    .ds_hofs(13'h0), .resync_always(RA[0]), .ext_sync_mode(1'b0), .ext_frame_change_i(1'b0),
     .ext_R_i(8'h0), .ext_G_i(8'h0), .ext_B_i(8'h0),
     .HSYNC_o(HS), .VSYNC_o(VS), .CSYNC_o(CS), .DE_o(DE), .sl_err(sl_err), .shmask_data(12'h0), .ds_resync_cnt(rcnt),
     .lt_active(1'b0), .lt_mode(2'h0), .emif_br_clk(1'b0), .emif_br_reset(1'b0),

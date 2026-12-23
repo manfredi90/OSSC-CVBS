@@ -7,9 +7,9 @@
 // no hardware access, also built on the PC by sim/scan)
 
 // PLL phase step rate (rtl/pll_trim.v), steps per 27MHz clock x65536
-#define CVX_RATE_MAX    9000    // register value (steps >= 5 clocks apart with the error term)
+#define CVX_RATE_MAX    9800    // register value (steps >= 5 clocks apart with the error term)
 #define CVX_RATE_SOLVE  8600    // largest one at the setup
-#define CVX_LATE        96      // output late by this many clocks (see cvx_ff)
+#define CVX_LATE        200     // output late by this many clocks (see cvx_ff)
 
 typedef struct {
     uint32_t fp;        // source frame period, 27MHz clocks x64 (interlaced: both fields)

@@ -1,38 +1,30 @@
-Scanconverter timing simulation
-===============================
+Scanconverter output timing and frame lock simulation
+=====================================================
 
-Output sync timing of `rtl/scanconverter.v` with `resync_always` (CVBS 27MHz
-crystal clock): input frame starts from a source line period and line count
-(optional jitter), output HSYNC / VSYNC / DE edges, then checks of the field
-parity (vsync at the line start or half a line), of the lengths of the lines
-around each vsync and of the picture lines, and of the resyncs.
+`tb_lb.v`: `rtl/scanconverter.v` with a behavioral line buffer (`stubs.v`: 2
+lines of 2048, as the hardware's layout 0) and the output clock of the FPGA
+PLL moved by the phase steps of `rtl/pll_trim.v`, closed loop. Input lines
+tagged with their field / line number (frontend timing: frame change at the
+start of input line 1, field B 263 lines later); output HSYNC / VSYNC edges,
+resyncs and lags are logged to `sc_out.txt`, the picture line reads to
+`lb_out.txt`, the read position at every pixel of one line to `x_out.txt`.
 
-    python3 mkcopy.py      # copy of the RTL for the simulators (SV array initializers removed)
-    verilator --binary -Wno-fatal -Wno-lint -Wno-style --top-module tb -I../../rtl tb_sc.v sc_sim.v stubs.v -o tbsc
-    ./obj_dir/tbsc +NF=10 +LP=439296 +HTOT=1717      # 480i, 1716.0 clocks per line (x256)
-    python3 analyze.py 1717
+`cases.c`: 15 sources x 8 outputs (15kHz, Line2x - 4x, with and without
+pillarbox), line length, PLL settings and trim from the firmware's own
+`cvx_clock.c`. `runall.py` runs them and checks: one resync (the first lock),
+all lines and fields of the same length, vsync position (field parity of 480i
+/ 576i), every output line one whole input line in order (`anlb.py`), lag.
 
-Plusargs: LP (line period x256), LINES (per input frame), NF (frames), JIT
-(input frame start jitter, clocks), HTOT / HACT / HSL / HBP, VTOT / VACT / VSL
-/ VBP, ILACE, RESYNC. The line buffer, the test pattern and the multipliers
-are stubs (no picture data).
+    python3 mkcopy.py      # copy of the RTL for the simulator (SV array initializers removed)
+    verilator --binary --timing -O3 -CFLAGS "-O3" -Wno-fatal -Wno-lint -Wno-style --top-module tb \
+        -I../../rtl tb_lb.v sc_sim.v stubs.v ../../rtl/pll_trim.v -o tblb
+    gcc -O2 -I ../../software/sys_controller/inc -o cases cases.c ../../software/sys_controller/src/cvx_clock.c -lm
+    python3 runall.py                          # all the cases
+    python3 runall.py "^2x_" +JIT=12           # Line2x, noisy input frame starts (+-12 clocks)
+    python3 runall.py SNES drift=60            # source clock moves by 60ppm, the firmware follows
+    python3 runall.py SNES drift=60,nofollow   # the same with the CPU busy: FPGA loop alone
+    python3 runall.py Wii jump=100000          # source frame moves: one resync, then locked
+    python3 runall.py . locked                 # line-locked sample clock
 
-Line buffer simulation
-----------------------
-
-`tb_lb.v` with a behavioral line buffer (`stubs.v`: 2 lines of 2048, as the
-hardware's layout 0; the 4-line buffer of 0.45 was reverted): input lines
-tagged with their field / line
-number (frontend timing: frame change at the start of input line 1, field B
-263 lines later), output picture line reads logged to `lb_out.txt`;
-`anlb.py` checks that every output line shows one whole input line, in
-order (bob: the first line may be the previous field's last one), and the
-data age. `runall.sh` runs 15kHz (480i, 240p, 576i, 288p) and Line2x / 3x /
-4x cases with real and worst-case line periods (framesync line 0 as the
-firmware; HOPS: output half period in ps, chosen as cvx_solve does; XSTEP:
-fractional read step, 1.1.2 Line4x). `x_out.txt`: the read position at every
-pixel of one output line.
-
-    python3 mkcopy.py
-    verilator --binary --timing -Wno-fatal -Wno-lint -Wno-style --top-module tb -I../../rtl tb_lb.v sc_sim.v stubs.v -o tblb
-    NF=24 ./runall.sh
+`../pll/tb_pll.v`: PLL reconfiguration chain and phase steps with Altera's
+simulation model (`altera_mf.v` of a Quartus installation, not included).
