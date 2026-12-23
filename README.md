@@ -105,8 +105,9 @@ vertical bars every ~10 samples on coloured areas. 15kHz shows every sample
 and is not filtered.
 
 With the 27MHz xtal sample clock (default) the output clock follows the
-source line rate (within 1% of the nominal one), so that the output frames
-keep pace with the source frames with no frame buffer.
+source (within 0.1% of the nominal one), so that the output frames keep pace
+with the source frames with no frame buffer; every line and every frame has
+the same length.
 
 
 Installation

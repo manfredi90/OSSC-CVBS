@@ -19,7 +19,7 @@ def run(line, extra, skip=4):
             args += ' +EVF=30 +EVFP=%d' % round(int(a['FP'])*(1 + ppm*1e-6))
             if fol: args += ' +EVFF=%d' % round(int(a['FF']) - ppm*1e-6*8*int(a['M'])/int(a['N'])*65536)
         if x.startswith('jump='):       # the source frame moves by <n> clocks at frame 30
-            args += ' +EVF=30 +EVPH=' + x[5:]; nres = 2; skip = 100
+            args += ' +EVF=30 +EVPH=' + x[5:]; nres = 2; skip = 45 if '+IPROG=1' in args else 100
         if x == 'locked':               # line-locked sample clock: exact line length
             h0 = int(a['HTOT']); lp = {0: 1716, 1: 1728}['+IHBP=138' in args or '+IHBP=69' in args]
             r = int(a['YRPT'])+1; h = lp*int(a['M'])//(int(a['N'])*int(a['C'])*r)
