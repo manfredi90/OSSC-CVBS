@@ -2,7 +2,7 @@ name: Build secondary firmware
 
 on:
   push:
-    branches: [cvbs]
+    branches: [cvbs, test-1.2.1]
   workflow_dispatch:
 
 env:
@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        seed: [1, 2, 3, 4]
+        seed: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - name: Free disk space
         run: |
@@ -178,14 +178,16 @@ jobs:
 
       # Build outputs and logs are also pushed to the "ci-out-cvbs" branch,
       # so they can be fetched with plain git.
+      # (test branches: ci-out-<branch>)
       - name: Publish to ci-out-cvbs branch
         run: |
+          OUT=ci-out-${GITHUB_REF_NAME}
           cd out
           echo "${GITHUB_SHA} run ${GITHUB_RUN_ID}" > BUILD_INFO.txt
-          git init -q -b ci-out-cvbs
+          git init -q -b "$OUT"
           git -c user.name=ci -c user.email=ci@localhost add -A
           git -c user.name=ci -c user.email=ci@localhost commit -q -m "CI output for ${GITHUB_SHA::8}"
-          git push -f -q "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" ci-out-cvbs
+          git push -f -q "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" "$OUT"
 
       - uses: actions/upload-artifact@v4
         with:

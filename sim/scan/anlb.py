@@ -26,9 +26,10 @@ for fi, fl in enumerate(fields[skip:-1]):
             bad += 1
             if bad <= 8: print('field %d line %d: torn %s' % (fi, j, sorted(tags)))
         seq.append(sorted(tags)[0])
-    # bob (Line2x+ of interlaced sources): the first line may show the last
-    # line of the previous field
-    if len(seq) > 1 and seq[0][0] != seq[1][0]: seq = seq[1:]
+    # bob (Line2x+ of interlaced sources): half an input line of output lines
+    # at the start may show the last line of the previous field
+    for j in range((rpt + 1) // 2):
+        if len(seq) > 1 and seq[0][0] != seq[-1][0]: seq = seq[1:]
     runs = []
     for j, s_ in enumerate(seq):
         if j and (s_[0] != seq[0][0] or s_[1] - seq[j-1][1] not in (0, 1)):

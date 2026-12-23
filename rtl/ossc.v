@@ -85,8 +85,8 @@ wire [31:0] misc_config, sl_config, sl_config2, sl_config3;
 // Unused stock features are tied off here so synthesis prunes them:
 // Lumacode + reverse LPF (frontend), scanlines + shadow mask + Panasonic hack
 // (scan converter), latency tester.
-wire [31:0] misc_config_fe = {misc_config[31:15], 3'h0, 5'h0, misc_config[6:0]};
-wire [31:0] misc_config_sc = {misc_config[31:25], 1'b0, 8'h0, 1'b0, misc_config[14:0]};
+wire [31:0] misc_config_fe = {17'h0, 3'h0, 5'h0, misc_config[6:0]};
+wire [31:0] misc_config_sc = {misc_config[31:25], 1'b0, 8'h0, 1'b0, 7'h0, misc_config[7:0]};
 
 // CVBS firmware: the downscaler is not used, its controls are tied off so
 // that synthesis prunes it (15kHz passthrough only). The registers that
@@ -127,6 +127,8 @@ wire [7:0] R_sc, G_sc, B_sc;
 wire HSYNC_sc, VSYNC_sc, DE_sc, CSYNC_sc;
 wire pll_areset, pll_scanclk, pll_scanclkena, pll_configupdate, pll_scandata, pll_scandone, pll_activeclock;
 wire PCLK_sc;
+wire signed [9:0] sl_err;           // output lag at the input frame start (see pll_trim.v)
+wire pll_phasestep, pll_phaseupdown;
 wire pclk_out = PCLK_sc;
 
 
@@ -539,6 +541,10 @@ pll_2x pll_pclk (
     .areset(pll_areset),
     .clkswitch(pll_clkswitch),
     .configupdate(pll_configupdate),
+    .phasecounterselect(3'b000),    // all output counters (only c0 is used)
+    .phasestep(pll_phasestep),
+    .phaseupdown(pll_phaseupdown),
+    .phasedone(),
     .inclk0(clk27), // set videogen clock to primary (power-on default) since both reference clocks must be running during switchover
     .inclk1(TVP_PCLK_i), // is the secondary input clock fully compensated?
     .scanclk(pll_scanclk),
@@ -549,6 +555,17 @@ pll_2x pll_pclk (
     .locked(pll_locked),
     .scandataout(),
     .scandone(pll_scandone)
+);
+
+// Output clock trim: follows the source in the 27MHz crystal modes
+// (misc_config[24:9]: enable, offset; bits of the stock shadow mask)
+pll_trim pll_trim0 (
+    .clk(clk27),                    // = pll_scanclk
+    .en(misc_config[24]),
+    .ff(misc_config[23:9]),
+    .err(sl_err),
+    .phasestep(pll_phasestep),
+    .phaseupdown(pll_phaseupdown)
 );
 
 cycloneive_clkctrl clkctrl1 ( 
@@ -702,6 +719,7 @@ scanconverter #(
     .y_ctr_shmask(y_ctr_shmask),
     .shmask_data(12'h0),
     .resync_strobe(resync_strobe_i),
+    .sl_err(sl_err),
     .ds_resync_cnt(ds_resync_cnt),
     .ds_fperiod_lo(ds_fperiod_lo),
     .lt_active(lt_active),

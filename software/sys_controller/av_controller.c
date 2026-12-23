@@ -28,6 +28,7 @@
 #include "ths7353.h"
 #include "pcm1862.h"
 #include "video_modes.h"
+#include "cvx_clock.h"
 #include "lcd.h"
 #include "flash.h"
 #include "sdcard.h"
@@ -300,6 +301,16 @@ static void ds_pll_make(uint16_t n, uint16_t m, uint16_t c, pll_config_t *cfg) {
     }
 }
 
+// CVBS firmware 1.2.1: output clock trim (rtl/pll_trim.v), misc_config[24:9]:
+// enable, step rate (signed, see cvx_clock.c). The register cannot be read back
+#define CVX_TRIM_MASK   0x01fffe00UL
+static uint32_t cvx_misc;       // misc_config as last written
+static uint8_t cvx_trim_on;     // trim used by the current mode
+static int32_t cvx_trim;        // register value
+static uint32_t cvx_trim_bits() {
+    return cvx_trim_on ? ((1UL<<24) | (((uint32_t)cvx_trim & 0x7fff) << 9)) : 0;
+}
+
 int pll_reconfigure(uint8_t mult, uint32_t pclk_i_hz, uint8_t bwsel)
 {
     uint8_t id;
@@ -330,6 +341,11 @@ int pll_reconfigure(uint8_t mult, uint32_t pclk_i_hz, uint8_t bwsel)
                 memcpy(&loaded_custom, cfg, sizeof(pll_config_t));
 
             printf("Reconfiguring FPGA PLL to config %u\n", id);
+
+            // no phase steps during the reconfiguration (update_sc_config()
+            // turns them on again)
+            cvx_misc &= ~CVX_TRIM_MASK;
+            sc->misc_config.data = cvx_misc;
 
             // Try switching to fixed reference clock as otherwise reconfig may hang or corrupt configuration
             if ((cm.avinput != AV_TESTPAT) && !ds_safe_screen) {
@@ -789,6 +805,8 @@ void update_sc_config()
     sc->hv_out_config3 = hv_out_config3;
     sc->xy_out_config = xy_out_config;
     sc->xy_out_config2 = xy_out_config2;
+    misc_config.data = (misc_config.data & ~CVX_TRIM_MASK) | cvx_trim_bits();
+    cvx_misc = misc_config.data;
     sc->misc_config = misc_config;
     sc->sl_config = sl_config;
     sc->sl_config2 = sl_config2;
@@ -838,6 +856,7 @@ void show_safe_screen(const char *reason)
     }
     ds_safe_reason = reason;
     cvx_active = 0;
+    cvx_trim_on = 0;
     update_osd_size(&vmode_out);
     update_sc_config();
     TX_SetPixelRepetition(0, 0);
@@ -862,9 +881,10 @@ void show_safe_screen(const char *reason)
 // continuously: the setup is redone when the applied line length is wrong.
 extern char func_ret_status[];
 void program_mode();
-static uint32_t cvx_pll_h_total, cvx_lp_x256, cvx_lp_now;
+static uint32_t cvx_pll_h_total;
 static uint16_t cvx_hi_pre, cvx_ho_pre, cvx_hi, cvx_ho;
-static uint8_t cvx_redo_cnt;
+static cvx_clock_t cvx_k;       // output clock (cvx_clock.c)
+static uint8_t cvx_pll;         // cvx_k in use
 
 // alt_timestamp() is 64 bits: elapsed times in 32 bits (0.20-0.27 subtracted
 // a 32-bit start from the 64-bit time: after 159s of uptime (2^32 clocks)
@@ -884,15 +904,15 @@ static int cvx_wait_vsync() {
     return 1;
 }
 
-static uint32_t cvx_lp_from(uint64_t pcnt_sum, uint32_t n) {
-    // clocks per line x256: pcnt_field is per field, a field of an
-    // interlaced source has totlines / 2 lines (262.5, not 262)
-    return (uint32_t)((pcnt_sum << (cm.progressive ? 8 : 9)) / ((uint64_t)n * cm.totlines));
+// line period (clocks x256) from a frame period (clocks x64, cvx_fp_from():
+// a field of an interlaced source has totlines / 2 lines, 262.5, not 262)
+static uint32_t cvx_lp_from(uint32_t fp) {
+    return (uint32_t)(((uint64_t)fp * 4) / cm.totlines);
 }
 
-// line period (x256) from 4 consecutive fields with the current line count
+// frame period (x64) from 4 consecutive fields with the current line count
 // and field periods within 8 clocks; 0 if not stable within 24 fields
-static uint32_t cvx_measure_lp() {
+static uint32_t cvx_measure_fp() {
     uint32_t p[4], mn, mx;
     uint64_t sum;
     int i, k, n = 0;
@@ -919,7 +939,7 @@ static uint32_t cvx_measure_lp() {
             sum += p[k];
         }
         if (mx - mn <= 8)
-            return cvx_lp_from(sum, 4);
+            return cvx_fp_from(sum, 4, cm.progressive);
     }
     return 0;
 }
@@ -934,85 +954,30 @@ static uint16_t cvx_htot(uint16_t pre, uint32_t lp_x256) {
     return (h > pre) ? h : pre;
 }
 
-// 0.46: output clock on the FPGA PLL, 27MHz x M/(N*C), and output line
-// length chosen so that the output (rpt+1 lines per input line) is just a
-// little slower than the source: the lag left per input frame (cvx_lines
-// lines, see cvx_lag) is CVX_LAG_MIN clocks or more, made up by the soft
-// frame lock (FPGA, up to 8 clocks per back porch line). 0.20-0.45: output
-// on the 27MHz clock itself, a lag of hundreds of clocks per frame (bent top
-// of the picture on sensitive 15kHz CRTs). Among the solutions with a lag up
-// to CVX_LAG_GOOD the one nearest to the nominal clock (HDMI sinks), else
-// the one with the smallest lag; clock within 1% of the nominal one, line
-// length within 2% of the preset, PLL within the limits of the downscaler
-// (PFD >= 5MHz, VCO 650-1250MHz, M <= 200: tested with these loop settings).
-#define CVX_LAG_MIN     8
-#define CVX_LAG_GOOD    32
-#define CVX_LAG_MAX     160     // redone above (soft lock: >= 80 per field)
-static uint16_t cvx_n, cvx_m, cvx_c;
-static uint8_t cvx_rpt, cvx_pll;
-static uint32_t cvx_lines;
-
-// lag of the output per input frame, clocks x256 (negative: output ahead)
-static int64_t cvx_lag(uint32_t lp, uint16_t h, uint16_t n, uint16_t m, uint16_t c) {
-    int64_t t = (int64_t)(cvx_rpt+1)*h*n*c*256;
-    return ((t - (int64_t)lp*m) * (int64_t)cvx_lines) / m;
+// applied line lengths still right for the source: input not too short, not
+// longer than needed by more than 1/4 clock per input line (hysteresis: a line
+// period at a rounding step, e.g. PC Engine ~1716.2, must not toggle); output
+// clock trim within its range (cvx_clock.c)
+static int cvx_ok(uint32_t fp, int32_t *ff) {
+    uint32_t lp = cvx_lp_from(fp);
+    if ((cvx_hi < cvx_htot(cvx_hi_pre, lp)) || (cvx_hi > cvx_htot(cvx_hi_pre, lp + 64)))
+        return 0;
+    if (!cvx_pll)
+        return (cvx_ho >= cvx_htot(cvx_ho_pre, lp)) && (cvx_ho <= cvx_htot(cvx_ho_pre, lp + 64));
+    *ff = cvx_ff(cvx_rate(&cvx_k, fp));
+    return (*ff <= CVX_RATE_MAX) && (*ff >= -CVX_RATE_MAX);
 }
 
-// nominal output clock 27MHz x m0/(n0*c0)
-static int cvx_solve(uint32_t lp, uint16_t pre, uint16_t n0, uint16_t m0, uint16_t c0) {
-    uint32_t best = 0xffffffff;
-    uint16_t n, m, c;
-
-    for (n = 1; n <= 5; n++) {
-        for (m = (650000UL*n + 26999)/27000; (m <= 200) && (27000UL*m <= 1250000UL*n); m++) {
-            uint32_t vco_k = (27000UL*m)/n;
-            uint32_t fn_k = (27000UL*m0)/((uint32_t)n0*c0);
-            uint16_t cmin = (uint16_t)(vco_k/(fn_k + fn_k/100)), cmax = (uint16_t)(vco_k/(fn_k - fn_k/100) + 1);
-            for (c = (cmin > 1) ? cmin : 1; (c <= cmax) && (c <= 510); c++) {
-                // clock offset (ppm) from the nominal one
-                int64_t num = (int64_t)m*n0*c0, den = (int64_t)n*c*m0;
-                int64_t ppm = ((num - den)*1000000)/den;
-                int64_t d, lag;
-                uint32_t h, cost;
-                if ((ppm > 10000) || (ppm < -10000))
-                    continue;
-                // shortest line with a lag of CVX_LAG_MIN or more
-                d = (int64_t)(cvx_rpt+1)*n*c*256*cvx_lines;
-                h = (uint32_t)((((int64_t)lp*cvx_lines + CVX_LAG_MIN*256)*m + d - 1)/d);
-                if ((h*50 < (uint32_t)pre*49) || (h*50 > (uint32_t)pre*51))
-                    continue;
-                lag = cvx_lag(lp, h, n, m, c);
-                cost = (lag <= CVX_LAG_GOOD*256) ? (uint32_t)((ppm < 0) ? -ppm : ppm) : 1000000UL + (uint32_t)(lag >> 8);
-                if (cost < best) {
-                    best = cost;
-                    cvx_ho = h;
-                    cvx_n = n;
-                    cvx_m = m;
-                    cvx_c = c;
-                }
-            }
-        }
-    }
-    return (best != 0xffffffff);
-}
-
-// applied line lengths still right for the line period lp: input not too
-// short, not longer than needed by more than 1/4 clock per input line
-// (hysteresis: a line period at a rounding step, e.g. PC Engine ~1716.2,
-// must not toggle); output lag per frame 0..CVX_LAG_MAX
-static int cvx_htot_ok(uint32_t lp) {
-    int64_t lag = cvx_pll ? cvx_lag(lp, cvx_ho, cvx_n, cvx_m, cvx_c) : 0;
-    return (cvx_hi >= cvx_htot(cvx_hi_pre, lp)) && (cvx_hi <= cvx_htot(cvx_hi_pre, lp + 64)) &&
-           (cvx_pll ? ((lag >= 0) && (lag <= CVX_LAG_MAX*256)) : ((cvx_ho >= cvx_htot(cvx_ho_pre, lp)) && (cvx_ho <= cvx_htot(cvx_ho_pre, lp + 64))));
-}
-
-// main loop: line period over 16 samples 20ms apart (~0.3s, non-blocking);
-// setup redone after 2 consecutive stable windows with wrong line lengths
+// main loop: frame period over 16 samples 20ms apart (~0.3s, non-blocking):
+// the output clock trim follows it (drift of the source clock; the frame lock
+// itself is in the FPGA); setup redone after 2 consecutive stable windows
+// with wrong line lengths
 static void cvx_check() {
     static uint32_t ts_last, mn, mx;
     static uint64_t sum;
     static uint8_t n, bad;
     uint32_t now = cvx_now(), pc;
+    int32_t ff;
 
     if (now - ts_last < alt_timestamp_freq()/50)
         return;
@@ -1036,12 +1001,16 @@ static void cvx_check() {
         bad = 0;
         return;
     }
-    cvx_lp_now = cvx_lp_from(sum, 16);
-    if (cvx_htot_ok(cvx_lp_now)) {
+    pc = cvx_fp_from(sum, 16, cm.progressive);
+    if (cvx_ok(pc, &ff)) {
         bad = 0;
+        if (cvx_pll && (ff != cvx_trim)) {
+            cvx_trim = ff;
+            cvx_misc = (cvx_misc & ~CVX_TRIM_MASK) | cvx_trim_bits();
+            sc->misc_config.data = cvx_misc;
+        }
     } else if (++bad >= 2) {
         bad = 0;
-        cvx_redo_cnt++;
         printf("CVBS xtal: line length redone (%u)\n", (unsigned)cvx_ho);
         program_mode();
     }
@@ -1081,10 +1050,11 @@ int cvbs_event_diag() {
 }
 
 // <Xtal timing>: line period now (27MHz clocks per line, 4 stable fields),
-// output line length applied ("O1716"; "O1716>1717" if outside the
-// tolerance: the setup would be redone)
+// output line length, output clock trim in ppm ("1714.7 857 -433"); "1714
+// O857>860" if out of tolerance (the setup would be redone)
 int cvbs_xtal_diag() {
-    uint32_t lp;
+    uint32_t fp, lp;
+    int32_t ff;
 
     if (!cv_mode || (cm.id < 0)) {
         strncpy(func_ret_status, "No CVBS input", LCD_ROW_LEN+1);
@@ -1094,19 +1064,18 @@ int cvbs_xtal_diag() {
         strncpy(func_ret_status, "Auto not active", LCD_ROW_LEN+1);
         return 1;
     }
-    lp = cvx_measure_lp();
-    if (!lp) {
+    fp = cvx_measure_fp();
+    if (!fp) {
         strncpy(func_ret_status, "Not stable", LCD_ROW_LEN+1);
         return 1;
     }
-    if (cvx_htot_ok(lp) && cvx_pll)
-        sniprintf(func_ret_status, LCD_ROW_LEN+1, "L%lu.%lu O%u %ld", (unsigned long)(lp >> 8), (unsigned long)(((lp & 0xff) * 10) >> 8),
-                  (unsigned)cvx_ho, (long)(cvx_lag(lp, cvx_ho, cvx_n, cvx_m, cvx_c) >> 8));
-    else if (cvx_htot_ok(lp))
-        sniprintf(func_ret_status, LCD_ROW_LEN+1, "L%lu.%lu O%u", (unsigned long)(lp >> 8), (unsigned long)(((lp & 0xff) * 10) >> 8),
-                  (unsigned)cvx_ho);
+    lp = cvx_lp_from(fp);
+    if (cvx_ok(fp, &ff))
+        // trim: rate / (524288 x M/N)
+        sniprintf(func_ret_status, LCD_ROW_LEN+1, "%lu.%lu %u %+ld", (unsigned long)(lp >> 8), (unsigned long)(((lp & 0xff) * 10) >> 8),
+                  (unsigned)cvx_ho, cvx_pll ? (long)(((int64_t)cvx_rate(&cvx_k, fp)*1000000*cvx_k.n) / (524288L*cvx_k.m)) : 0L);
     else
-        sniprintf(func_ret_status, LCD_ROW_LEN+1, "L%lu O%u>%u", (unsigned long)(lp >> 8), (unsigned)cvx_ho, (unsigned)cvx_htot(cvx_ho_pre, lp));
+        sniprintf(func_ret_status, LCD_ROW_LEN+1, "%lu O%u>%u", (unsigned long)(lp >> 8), (unsigned)cvx_ho, (unsigned)cvx_htot(cvx_ho_pre, lp));
     return 1;
 }
 
@@ -1181,33 +1150,40 @@ void program_mode()
     // output line lengths follow the measured line period (the TVP7002 PLL
     // keeps the preset), the output is resynced at every input frame (FPGA).
     if (cv_mode && cm.cc.cv_xtal && cm.totlines) {
-        uint32_t lp = cvx_measure_lp();
-        if (!lp)
-            lp = cvx_lp_from(cm.pcnt_field, 1);     // not stable: checked again by cvx_check()
+        uint32_t lp, fp = cvx_measure_fp();
+        if (!fp)
+            fp = cvx_fp_from(cm.pcnt_field, 1, cm.progressive);     // not stable: checked again by cvx_check()
+        lp = cvx_lp_from(fp);
         cvx_pll_h_total = pll_h_total;
         cvx_hi_pre = vmode_in.timings.h_total;
         cvx_ho_pre = vmode_out.timings.h_total;
-        cvx_lp_x256 = cvx_lp_now = lp;
         cvx_hi = vmode_in.timings.h_total = cvx_htot(cvx_hi_pre, lp);
-        cvx_rpt = (vm_conf.y_rpt > 0) ? vm_conf.y_rpt : 0;
-        cvx_lines = cm.totlines;
-        // output clock on the FPGA PLL following the source (see cvx_solve);
-        // nominal: 27MHz (passthrough, Line2x) or the Line3x / 4x PLL ratio
-        cvx_pll = cvx_solve(lp, cvx_ho_pre, vm_conf.ds_pll_n ? vm_conf.ds_pll_n : 1, vm_conf.ds_pll_n ? vm_conf.ds_pll_m : 1, vm_conf.ds_pll_n ? vm_conf.ds_pll_c : 1);
+        // output clock on the FPGA PLL, following the source (cvx_clock.c);
+        // nominal: 27MHz (passthrough, Line2x) or the PLL ratio of the mode
+        cvx_k.fp = fp;
+        cvx_k.lines = cm.totlines;
+        cvx_k.rpt = (vm_conf.y_rpt > 0) ? vm_conf.y_rpt : 0;
+        cvx_k.h_pre = cvx_ho_pre;
+        cvx_k.n0 = vm_conf.ds_pll_n ? vm_conf.ds_pll_n : 1;
+        cvx_k.m0 = vm_conf.ds_pll_n ? vm_conf.ds_pll_m : 1;
+        cvx_k.c0 = vm_conf.ds_pll_n ? vm_conf.ds_pll_c : 1;
+        cvx_pll = cvx_solve(&cvx_k);
         if (cvx_pll) {
-            vm_conf.ds_pll_n = cvx_n;
-            vm_conf.ds_pll_m = cvx_m;
-            vm_conf.ds_pll_c = cvx_c;
-            vmode_out.timings.h_total = cvx_ho;
+            vm_conf.ds_pll_n = cvx_k.n;
+            vm_conf.ds_pll_m = cvx_k.m;
+            vm_conf.ds_pll_c = cvx_k.c;
+            cvx_ho = vmode_out.timings.h_total = cvx_k.h;
+            cvx_trim = cvx_ff(cvx_rate(&cvx_k, fp));
         } else {
             cvx_ho = vmode_out.timings.h_total = cvx_htot(cvx_ho_pre, lp);
         }
         cvx_active = 1;
-        printf("CVBS xtal: %lu.%02lu clocks per line, h_total in %u out %u, PLL %u/%u/%u lag %ld\n", (unsigned long)(lp >> 8), (unsigned long)(((lp & 0xff) * 100) >> 8),
-               (unsigned)cvx_hi, (unsigned)cvx_ho, cvx_n, cvx_m, cvx_c, cvx_pll ? (long)(cvx_lag(lp, cvx_ho, cvx_n, cvx_m, cvx_c) >> 8) : 0L);
+        printf("CVBS xtal: %lu.%02lu clocks per line, h_total in %u out %u, PLL %u/%u/%u trim %ld\n", (unsigned long)(lp >> 8), (unsigned long)(((lp & 0xff) * 100) >> 8),
+               (unsigned)cvx_hi, (unsigned)cvx_ho, cvx_k.n, cvx_k.m, cvx_k.c, cvx_pll ? (long)cvx_trim : 0L);
     } else {
         cvx_pll = 0;
     }
+    cvx_trim_on = cvx_pll;
 
     // Tweak infoframe pixel repetition indicator if passing thru horizontally multiplied mode
     if ((vm_conf.y_rpt == 0) && (vm_conf.h_skip > 0) && !vm_conf.ds_vdec)

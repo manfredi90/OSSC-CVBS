@@ -3,23 +3,33 @@
 // input line 1, interlaced field B 263 lines later) tagged with field / line
 // numbers; the tags read by the output picture lines are logged to lb_out.txt
 // (first / middle / last pixel, age of the data in input clocks).
-// Input clock period 24, output 24/OM (OM = 1, 1.5, 2: Line3x / Line4x PLL).
-`timescale 1ns/1ps
+// Input clock 27MHz; output clock 27MHz x M/(N*C) of the FPGA PLL, moved by
+// the phase steps (1/8 of a VCO period) of rtl/pll_trim.v, closed loop: FF =
+// register value from the firmware's own code (cvx_clock.c, see cases.c),
+// error from the scan converter.
+`timescale 1ns/1fs
 module tb;
-integer OMX2;     // output clock x2 / input clock
-integer HOPS;     // or the output half period in ps (1.1.2 Line4x: ~3575)
+integer PN, PM, PC, FF;
 reg clki = 0, clko = 0;
-integer HI;
-real HO;
+real HI, HO, STEP, adj, d;
+wire pstep, pud;
+wire signed [9:0] sl_err;
+reg signed [14:0] ff = 0;
+reg en = 0;
 initial begin
-    if (!$value$plusargs("OMX2=%d", OMX2)) OMX2 = 2;
-    HI = 12; HO = 24 / OMX2;
-    if ($value$plusargs("HOPS=%d", HOPS)) HO = HOPS / 1000.0;
+    if (!$value$plusargs("N=%d", PN)) PN = 1;
+    if (!$value$plusargs("M=%d", PM)) PM = 25;
+    if (!$value$plusargs("C=%d", PC)) PC = 25;
+    if (!$value$plusargs("FF=%d", FF)) FF = 0;
+    HI = 1000.0 / 54.0; HO = HI * PN * PC / PM; STEP = HI * 2 * PN / (8.0 * PM); adj = 0;
+    ff = FF[14:0]; en = 1;
 end
 always #(HI) clki = ~clki;
-always #(HO) clko = ~clko;
+always begin d = adj; adj = 0; #(HO + d) clko = 1; #(HO) clko = 0; end
+always @(posedge pstep) adj = adj + (pud ? STEP : -STEP);
+pll_trim trim (.clk(clki), .en(en), .ff(ff), .err(sl_err), .phasestep(pstep), .phaseupdown(pud));
 
-integer JIT, LP_X256, NFRAMES, HTOT, HACT, HSL, HBP, VTOT, VACT, VSL, VBP, ILACE, YRPT, IHSL, IHBP, IHACT, IHSKIP, IVSL, IVBP, IVACT, IPROG;
+integer FP, SHORT, EVF, EVFP, EVPH, EVFF, JIT, LP_X256, NFRAMES, HTOT, HACT, HSL, HBP, VTOT, VACT, VSL, VBP, ILACE, YRPT, IHSL, IHBP, IHACT, IHSKIP, IVSL, IVBP, IVACT, IPROG;
 wire [31:0] hv_out_config  = {HSL[7:0], HACT[11:0], HTOT[11:0]};
 wire [31:0] hv_out_config2 = {ILACE[0], VACT[10:0], VTOT[10:0], HBP[8:0]};
 integer VSTART, XSTEP;
@@ -45,7 +55,7 @@ scanconverter dut (
     .ds_vflt(1'b0), .ds_vflt_bofs(2'h0), .ds_vflt_a(5'h0), .ds_w31(1'b0), .lb_stride(10'h0), .lb_slots(6'h0), .lb_rgb(1'b0),
     .ds_hofs(13'h0), .resync_always(1'b1), .ext_sync_mode(1'b0), .ext_frame_change_i(1'b0),
     .ext_R_i(8'h0), .ext_G_i(8'h0), .ext_B_i(8'h0),
-    .HSYNC_o(HS), .VSYNC_o(VS), .CSYNC_o(CS), .DE_o(DE), .shmask_data(12'h0), .ds_resync_cnt(rcnt),
+    .HSYNC_o(HS), .VSYNC_o(VS), .CSYNC_o(CS), .DE_o(DE), .sl_err(sl_err), .shmask_data(12'h0), .ds_resync_cnt(rcnt),
     .lt_active(1'b0), .lt_mode(2'h0), .emif_br_clk(1'b0), .emif_br_reset(1'b0),
     .emif_rd_rdata(256'h0), .emif_rd_waitrequest(1'b0), .emif_rd_readdatavalid(1'b0), .emif_wr_waitrequest(1'b0)
 );
@@ -55,7 +65,6 @@ integer f, g, ti = 0, to = 0, frame = 0, fld = 0;
 reg [63:0] acc, lstart;      // x256: next frame start, current line start
 integer v, lines_a, lines_f, k;
 initial begin
-    if (!$value$plusargs("LP=%d", LP_X256)) LP_X256 = 1716*256;
     if (!$value$plusargs("NF=%d", NFRAMES)) NFRAMES = 12;
     if (!$value$plusargs("VSTART=%d", VSTART)) VSTART = 0;
     if (!$value$plusargs("XSTEP=%d", XSTEP)) XSTEP = 0;
@@ -86,6 +95,16 @@ initial begin
     dut.in_field = 0; dut.ds_resync_cnt = 0; dut.resync_strobe = 0;
     lines_f = IPROG ? 262 : 525;
     if (!$value$plusargs("LINES=%d", lines_f)) ;
+    // FP: source frame period (clocks x64). SHORT: every other frame shorter /
+    // longer by this many clocks (NES / SNES). Event at frame EVF: new period
+    // EVFP, new register value EVFF, frame start moved by EVPH clocks
+    if (!$value$plusargs("FP=%d", FP)) FP = 1716*64*lines_f;
+    if (!$value$plusargs("SHORT=%d", SHORT)) SHORT = 0;
+    if (!$value$plusargs("EVF=%d", EVF)) EVF = 0;
+    if (!$value$plusargs("EVFP=%d", EVFP)) EVFP = FP;
+    if (!$value$plusargs("EVFF=%d", EVFF)) EVFF = FF;
+    if (!$value$plusargs("EVPH=%d", EVPH)) EVPH = 0;
+    LP_X256 = (FP * 64'd4) / lines_f;
     lines_a = IPROG ? lines_f : (lines_f + 1) / 2;    // field A lines (frame change at its line 1)
     acc = 64'd1000 << 8; lstart = acc; v = 0;
 end
@@ -96,9 +115,12 @@ always @(posedge clki) begin
     if ((ti << 8) >= acc) begin
         fc <= 1'b1;
         lstart <= acc; v <= 1; fld <= fld + (IPROG ? 1 : 2);
-        acc <= acc + lines_f * LP_X256 + ((JIT > 0) ? (($urandom % (2*JIT+1)) - JIT) << 8 : 0);
+        acc <= acc + FP * 4 + ((SHORT > 0) ? (frame[0] ? SHORT*256 : -SHORT*256) : 0) + ((EVF > 0 && frame == EVF) ? EVPH*256 : 0) + ((JIT > 0) ? (($urandom % (2*JIT+1)) - JIT) << 8 : 0);
         frame <= frame + 1;
+        if (EVF > 0 && frame == EVF) begin FP <= EVFP; LP_X256 <= (EVFP * 64'd4) / lines_f; end
+        if (EVF > 0 && frame == EVF + 20) ff <= EVFF[14:0];     // the firmware follows ~0.3s later
         $fwrite(g, "F %0d\n", ti);
+        $fwrite(g, "E %0d\n", sl_err);
         if (frame == NFRAMES) begin $fclose(f); $fclose(g); $finish; end
     end else begin
         if ((ti << 8) >= lstart + 16*256) fc <= 1'b0;
@@ -126,7 +148,7 @@ always @(posedge clko) begin
     // HLB-2 at 9/8)
     HLB = IHACT;
     xp <= dut.xpos_lb;
-    if ((dut.xpos_lb != xp) && ((xp == 0) || (xp == HLB/2) || (xp == HLB-2)) && (dut.v_cnt >= VSL+VBP) && (dut.v_cnt < VSL+VBP+VACT)) begin
+    if ((dut.xpos_lb != xp) && ((xp == 0) || (xp == HLB/2) || (xp == HLB-2)) && (dut.v_cnt >= VSL+VBP) && (dut.v_cnt < VSL+VBP+VACT) && (dut.h_cnt >= HSL+HBP) && (dut.h_cnt <= HSL+HBP+HACT+8)) begin
         a = {dut.ypos_lb[0], xp[10:0]};
         $fwrite(f, "%0d %0d %0d %0d %0d %0d %0d\n", to, dut.dst_fid, dut.v_cnt, xp, dut.linebuf_top_inst.mem[a] >> 11, dut.linebuf_top_inst.mem[a] & 2047,
                 dut.linebuf_top_inst.tcap - dut.linebuf_top_inst.wt[a]);
