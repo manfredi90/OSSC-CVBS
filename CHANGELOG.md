@@ -1,6 +1,18 @@
 Changelog
 =========
 
+CVBS decoder 1.3
+----------------
+
+1.2.1 with the version number changed, no other change to the firmware. Since
+1.2: the output clock follows the source, with every output line of the same
+length, instead of shortened lines and a moved clock (details in 1.2.1):
+- HDMI displays that had no picture with the default 27MHz xtal sample clock
+  and only worked with Line-locked.
+- Slight bend at the top of the picture on a 15kHz CRT.
+
+README: interlaced sources in Line3x.
+
 CVBS decoder 1.2.1 (test)
 -------------------------
 

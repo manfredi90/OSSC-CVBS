@@ -196,6 +196,9 @@ Known issues and limitations
 ----------------------------
 
 * SECAM is not supported.
+* Line3x with interlaced sources (480i / 576i): the output is interlaced too,
+  as with the official firmware's Line3x, and many TVs show no picture. Use
+  Line2x or Line4x for interlaced sources.
 * The VGA input (VGA Composite, VGA S-Video) has not been tested on real
   hardware yet: it uses the same decoder settings as AV2, but the signal
   goes straight to the TVP7002 (no THS7353 buffer), so the level may differ
@@ -206,7 +209,7 @@ Building
 --------
 
 The firmware is built by GitHub Actions (`.github/workflows/build.yml`) with
-Quartus Lite and the RISC-V toolchain (four fitter seeds in parallel, the best
+Quartus Lite and the RISC-V toolchain (eight fitter seeds in parallel, the best
 timing is kept); the output is `ossc_cv_vX.Y.bin`, with the version taken
 from `DS_VERSION` in `software/sys_controller/inc/firmware.h`. See
 [README_OSSC.md](README_OSSC.md) for the original OSSC build instructions.
